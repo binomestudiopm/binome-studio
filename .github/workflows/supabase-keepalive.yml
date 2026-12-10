@@ -1,0 +1,56 @@
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Send a lightweight database read
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${SUPABASE_URL:-}" || -z "${SUPABASE_ANON_KEY:-}" ]]; then
+            echo "::error::Add SUPABASE_URL and SUPABASE_ANON_KEY in GitHub Actions secrets."
+            exit 1
+          fi
+          BASE_URL="${SUPABASE_URL%/}"
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-all-errors --retry-delay 10 \
+            "${BASE_URL}/rest/v1/ingredients?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}"
+          echo "Supabase database read completed."
+
+      - name: Refresh repository activity every 30 days
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILE=".github/keepalive-heartbeat.txt"
+          TODAY="$(date -u +%F)"
+          LAST=""
+          if [[ -f "$FILE" ]]; then LAST="$(cat "$FILE")"; fi
+          if [[ -z "$LAST" ]] || [[ "$(date -u -d "$LAST" +%s)" -le "$(date -u -d '30 days ago' +%s)" ]]; then
+            printf '%s\n' "$TODAY" > "$FILE"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$FILE"
+            git commit -m "chore: refresh scheduled keep-alive heartbeat"
+            git push
+          else
+            echo "Heartbeat is recent; no repository update needed."
+          fi
